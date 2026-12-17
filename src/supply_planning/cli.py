@@ -1,107 +1,92 @@
 """Run one planning cycle.
 
-supply-planning                        # retail range; big POs wait in the approval queue
-supply-planning --domain lubricants    # same agents on a lubricants range
-supply-planning --interactive          # pause for a planner to approve each big PO
-supply-planning --refresh              # regenerate data and retrain the forecaster first
-"""
+supply-planning                          # retail; large POs and exception resolutions wait in the queue
+supply-planning --domain lubricants      # same agents on a lubricants range
+supply-planning --interactive            # pause and ask the planner for each pending decision
+supply-planning --pause                  # pause for approval, persist the run and exit
+supply-planning --resume RUN_ID --decisions decisions.json   # finish a paused run
+supply-planning --investigator rules     # never call a model, even if one is configured
+supply-planning --refresh                # regenerate data and retrain the forecaster first
+
+Without --interactive or --pause the graph does not stop: items that need a planner are
+left pending and written to approval_queue.csv."""
 
 import argparse
 import json
-import uuid
+import sys
 
-import pandas as pd
-from langgraph.types import Command
-
-from supply_planning.config import DEFAULT_DOMAIN, OUT
+from supply_planning import service
+from supply_planning.config import DEFAULT_DOMAIN
 from supply_planning.data import generate
 from supply_planning.domains import DOMAINS
-from supply_planning.graph import build_graph
+
+
+def _ask(payload: dict) -> dict:
+    for err in payload.get("errors") or []:
+        print(f"  rejected: {err}")
+    answers = {}
+    pending, excs = payload.get("pending") or [], payload.get("exceptions") or []
+    if pending:
+        print(f"\n{len(pending)} purchase orders need a planner decision:")
+    for p in pending:
+        label = f"{p['po_id']} {p['sku']} {p['status']:8} qty {p['qty']:>6} value {p['value']:>10,.0f}"
+        answers[p["po_id"]] = input(f"  {label}  approve? [y/N] ").strip().lower() == "y"
+    if excs:
+        print(f"\n{len(excs)} exception resolutions need a planner decision:")
+    for e in excs:
+        label = (
+            f"{e['exception_id']} {e['sku']} {e['action']} qty {e['quantity']} spend {e['spend']:,.0f} "
+            f"protects {e['units_protected']:,.0f} units"
+        )
+        if e["defer_po_ids"]:
+            label += f", defers {', '.join(e['defer_po_ids'])}"
+        answers[e["exception_id"]] = input(f"  {label}  approve? [y/N] ").strip().lower() == "y"
+    return answers
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--interactive", action="store_true")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--interactive", action="store_true")
+    mode.add_argument("--pause", action="store_true")
+    mode.add_argument("--resume", metavar="RUN_ID")
+    ap.add_argument("--decisions", help="JSON file of {id: true/false} for --resume")
     ap.add_argument("--refresh", action="store_true")
     ap.add_argument("--domain", choices=sorted(DOMAINS), default=DEFAULT_DOMAIN)
+    ap.add_argument("--investigator", choices=["auto", "rules"], default="auto")
     args = ap.parse_args()
-    if args.refresh:
-        generate(args.domain)
 
-    graph = build_graph()
-    cfg = {"configurable": {"thread_id": str(uuid.uuid4())}}
-    state = graph.invoke(
-        {"domain": args.domain, "refresh": args.refresh, "interactive": args.interactive}, cfg
-    )
-    while "__interrupt__" in state:
-        pending = state["__interrupt__"][0].value["pending"]
-        print(f"\n{len(pending)} purchase orders need a planner decision:")
-        answers = {}
-        for p in pending:
-            label = f"{p['po_id']} {p['sku']} {p['status']:8} qty {p['qty']:>6} value {p['value']:>10,.0f}"
-            a = input(f"  {label}  approve? [y/N] ")
-            answers[p["po_id"]] = a.strip().lower() == "y"
-        state = graph.invoke(Command(resume=answers), cfg)
-
-    out = OUT / args.domain
-    out.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame(state["health"]).to_csv(out / "inventory_health.csv", index=False)
-    pos = pd.DataFrame(state.get("pos") or [])
-    if len(pos):
-        pos.to_csv(out / "purchase_orders.csv", index=False)
-        pos[pos.decision == "pending"].to_csv(out / "approval_queue.csv", index=False)
-    with open(out / "audit_log.jsonl", "w") as f:
-        for row in state["audit"]:
-            f.write(json.dumps(row, default=str) + "\n")
-    report = _report(state)
-    (out / "run_report.md").write_text(report)
-    print(report)
-
-
-def _report(s) -> str:
-    m, k, pos = s["metrics"], s["kpis"], pd.DataFrame(s.get("pos") or [])
-    lines = [
-        "# Planning cycle report",
-        "",
-        f"**Forecast:** {m['skus']} SKUs, 12-week backtest WAPE {m['wape_model_p50']:.1%} "
-        f"(seasonal naive {m['wape_seasonal_naive']:.1%}, 4-week average {m['wape_moving_avg_4wk']:.1%}); "
-        f"P90 covers {m['p90_coverage']:.0%} of actual weeks.",
-        "",
-        "**Stock status:** "
-        + ", ".join(f"{k_}: {v}" for k_, v in pd.DataFrame(s["health"]).status.value_counts().items()),
-        "",
-    ]
-    if len(pos):
-        lines += [
-            "**Purchase orders:** " + ", ".join(f"{k_}: {v}" for k_, v in pos.route.value_counts().items()),
-            f"Approved value {k['approved_po_value']:,} · pending approval {k['pending_po_value']:,}",
-            "",
-        ]
-    fill = f"fill rate over the protection window {k['fill_rate_no_action']:.1%} with no new orders"
-    if "fill_rate_with_approved" in k:
-        fill += (
-            f", {k['fill_rate_with_approved']:.1%} with auto-approved orders, "
-            f"{k['fill_rate_if_pending_approved']:.1%} if the planner approves the queue"
+    graph = service.open_graph()
+    if args.resume:
+        if not args.decisions:
+            ap.error("--resume needs --decisions")
+        with open(args.decisions) as f:
+            answers = json.load(f)
+        run_id, state = args.resume, service.resume_cycle(args.resume, answers, graph)
+    else:
+        if args.refresh:
+            generate(args.domain)
+        run_id, state = service.start_cycle(
+            args.domain,
+            interactive=args.interactive or args.pause,
+            refresh=args.refresh,
+            investigator=args.investigator,
+            graph=graph,
         )
-    kpi = (
-        f"{fill}; forecast bias {m.get('bias_p50', 0):+.1%}; "
-        f"{k['skus_at_stockout_risk']} SKUs at stock-out risk; stock value {k['stock_value']:,}, "
-        f"DIO {k['dio_days']} days, excess stock {k['excess_stock_value']:,}"
-    )
-    if "touchless_po_rate" in k:
-        kpi += f"; touchless POs {k['touchless_po_rate']:.0%}"
-        kpi += f"; budget used {k['budget_used']:.0%} of {k['budget']:,}"
-    lines += [
-        f"**Domain:** {s.get('domain', DEFAULT_DOMAIN)}",
-        "",
-        f"**Supply-chain KPIs:** {kpi}",
-        "",
-        "## Briefing",
-        s["briefing"],
-        "",
-        f"Audit trail: {len(s['audit'])} decisions logged to audit_log.jsonl",
-    ]
-    return "\n".join(lines)
+
+    while (payload := service.pending_approval(state)) and args.interactive:
+        state = service.resume_cycle(run_id, _ask(payload), graph)
+
+    out = service.save_run(run_id, state)
+    if payload := service.pending_approval(state):
+        if payload.get("errors"):
+            print("Decisions rejected:\n  " + "\n  ".join(payload["errors"]), file=sys.stderr)
+        n = len(payload["pending"]) + len(payload["exceptions"])
+        print(f"Run {run_id} is waiting for {n} planner decisions. Queue: {out / 'approval_queue.csv'}")
+        print(f"Finish it with: supply-planning --resume {run_id} --decisions decisions.json")
+        return
+    print(service.render_report(state))
+    print(f"\nRun record: {out}")
 
 
 if __name__ == "__main__":

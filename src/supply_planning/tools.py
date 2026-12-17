@@ -8,6 +8,21 @@ import pandas as pd
 
 from .config import BUDGET_WEEKS, HORIZON, REVIEW_WEEKS
 
+PO_COLUMNS = (
+    "po_id",
+    "sku",
+    "family",
+    "source",
+    "status",
+    "stockout_week",
+    "qty",
+    "moq",
+    "unit_cost",
+    "value",
+    "lead_time_weeks",
+    "within_budget",
+)
+
 
 def project_stock(on_hand, on_order, eta, d50, arrivals=None):
     """Walk stock forward week by week against P50 demand. Returns the first week stock
@@ -101,27 +116,14 @@ def propose_purchase_orders(skus: pd.DataFrame, health: pd.DataFrame, budget: fl
         within.append(ok)
     need["within_budget"] = within
     need["po_id"] = [f"PO-{i + 1:04d}" for i in range(len(need))]
-    cols = [
-        "po_id",
-        "sku",
-        "family",
-        "source",
-        "status",
-        "stockout_week",
-        "qty",
-        "moq",
-        "unit_cost",
-        "value",
-        "lead_time_weeks",
-        "within_budget",
-    ]
-    return need[cols]
+    return need[list(PO_COLUMNS)]
 
 
 def route_approvals(pos: pd.DataFrame, limit: float) -> pd.DataFrame:
     """Workflow rules: small routine POs go straight through; large or expedited ones
     need a planner's sign-off; anything over budget is deferred to the next cycle."""
     pos = pos.copy()
+    pos["within_budget"] = pos.within_budget.astype(bool)  # an empty frame loads it as object
     pos["route"] = np.select(
         [~pos.within_budget, pos.status == "critical", pos.value > limit],
         ["deferred_budget", "human_expedite", "human_approval"],

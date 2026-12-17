@@ -91,7 +91,16 @@ def test_graph_runs_without_llm_and_improves_fill_rate(domain, monkeypatch):
     monkeypatch.setattr("supply_planning.graph.get_llm", lambda: None)
     s = build_graph().invoke({"domain": domain}, {"configurable": {"thread_id": str(uuid.uuid4())}})
     agents = {a["agent"] for a in s["audit"]}
-    assert {"supervisor", "demand_agent", "inventory_agent", "po_agent", "workflow_agent"} <= agents
+    assert {
+        "supervisor",
+        "demand_agent",
+        "inventory_agent",
+        "po_agent",
+        "investigation_agent",
+        "workflow_agent",
+    } <= agents
+    assert s["exceptions"] and all(e["investigator"] == "rules" for e in s["exceptions"])
+    assert {t["node"] for t in s["trace"]} >= {"demand_agent", "workflow_agent"}
     k = s["kpis"]
     assert k["fill_rate_no_action"] < k["fill_rate_with_approved"] <= k["fill_rate_if_pending_approved"]
     assert 0 < k["touchless_po_rate"] <= 1
