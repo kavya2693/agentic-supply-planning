@@ -30,19 +30,45 @@ decisions to a person. The design splits the work accordingly:
 
 ## 2. Dashboard
 
+### Model-driven investigation (gpt-4.1-mini)
+
+One retail cycle run on 2026-12-17 with `gpt-4.1-mini` as the investigator
+(`uv run supply-planning`, with `OPENAI_API_KEY` set). All nine exceptions were investigated
+by the model, with no fallback to rules: 29 model calls, 37,244 input and 4,663 output
+tokens, $0.022.
+
+![Dashboard for a cycle investigated by gpt-4.1-mini: the investigator column reads llm for every exception](docs/images/dashboard_model_run.png)
+
+EXC-001 expanded: the tools the model chose to call, in order, including two follow-up
+simulations with arguments it picked; its structured recommendation with evidence and the
+alternatives it rejected; and the policy check, which recomputed the transfer (1,377 units,
+cost 41.31) and auto-approved it because the cost is under the retail transfer limit.
+
+![Tool calls, recommendation and policy check for one exception investigated by gpt-4.1-mini](docs/images/investigation_trace_model.png)
+
+The same run also shows the model's known weakness (see
+[the evaluation](docs/EVALUATION.md#investigation-agent)): for EXC-002 it ordered 120 units
+from a faster supplier at a premium of 348 where a warehouse transfer was cheaper. The policy
+accepted the order as economic but routed it to a planner (`needs_approval`), so it is not
+placed without a person.
+
+### Rule-based fallback
+
+The same cycle with `--investigator rules`, the path used when no model is configured, when a
+model fails, or when its limits are reached. The playbook calls a fixed sequence of tools and
+needs no API key; the investigator column reads `rules`.
+
+![Dashboard for the same cycle with the rule-based investigator](docs/images/dashboard_rules.png)
+
+![Fixed tool sequence of the rule-based playbook for one exception](docs/images/investigation_trace_rules.png)
+
+### Running it
+
 ```bash
 uv sync --all-groups
-uv run supply-planning --investigator rules       # create a run to look at
+uv run supply-planning --investigator rules       # create a run without model calls
 make dashboard                                    # http://localhost:8501
 ```
-
-![Dashboard: KPIs and the exceptions investigated in a retail cycle](docs/images/dashboard.png)
-
-Each exception expands to show the tools called, in order, the structured recommendation
-and the policy result. The run below used the rule-based investigator; with a model, the
-tool sequence is chosen by the model.
-
-![Tool calls and recommendation for one exception](docs/images/investigation_trace.png)
 
 The sidebar starts a new cycle (the model investigator is off by default, so opening the
 dashboard never calls a paid API) and, for a paused run, shows an approval form that
@@ -178,12 +204,14 @@ Three ways to handle the items that need a planner:
 | Interactive | `supply-planning --interactive` | The graph pauses with `interrupt()` and asks for each pending item in the terminal, then resumes. |
 | Pause and resume | `supply-planning --pause`, then `supply-planning --resume RUN_ID --decisions decisions.json` | The paused graph is checkpointed in SQLite and the process exits. Decisions are supplied later from a file, or from the dashboard form. |
 
-`decisions.json` maps IDs to booleans: `{"PO-0012": true, "EXC-002": false}`. The workflow
-agent validates the payload before applying it: IDs must belong to the pending queue, values
-must be booleans. An invalid payload is not partly applied: the run stays paused, the errors
-are shown, and the planner is asked again until a valid payload arrives. Items left unanswered stay `pending`. As decisions are applied the budget is
-checked again, and an approval that would exceed it is refused. Every PO and exception gets
-its own decision record with who decided, when, its value and route.
+`decisions.json` maps IDs to booleans, for example `{"PO-0001": true, "EXC-002": false}`: PO
+IDs come from the run's `approval_queue.csv`, exception IDs from `exceptions.json`. The
+workflow agent validates the payload before applying it: IDs must belong to the pending
+queue, values must be booleans. An invalid payload is not partly applied: the run stays
+paused, the errors are shown, and the planner is asked again until a valid payload arrives.
+Items left unanswered stay `pending`. As decisions are applied the budget is checked again,
+and an approval that would exceed it is refused. Every PO and exception gets its own
+decision record with who decided, when, its value and route.
 
 ## 8. Governance and failure handling
 
