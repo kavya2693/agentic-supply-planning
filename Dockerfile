@@ -14,17 +14,17 @@ ENV UV_COMPILE_BYTECODE=1 \
 
 WORKDIR /app
 
-RUN --mount=type=cache,target=/root/.cache/uv \
-    --mount=type=bind,source=uv.lock,target=uv.lock \
-    --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
-    uv sync --locked --no-install-project --no-dev
+# Dependencies first, so source changes do not reinstall them.
+COPY pyproject.toml uv.lock ./
+RUN uv sync --locked --no-install-project --no-dev
 
-COPY pyproject.toml uv.lock README.md ./
+COPY README.md ./
 COPY src/ src/
 RUN mkdir -p data outputs && uv sync --locked --no-dev
 
 RUN useradd --create-home --uid 1000 app && chown -R app:app /app
 USER app
 
-# One planning cycle on freshly generated data; outputs are written to /app/outputs.
-CMD ["supply-planning", "--refresh"]
+# One planning cycle on freshly generated data with the rule-based investigator; outputs are
+# written to /app/outputs. Pass OPENAI_API_KEY and drop --investigator to use a model.
+CMD ["supply-planning", "--refresh", "--investigator", "rules"]

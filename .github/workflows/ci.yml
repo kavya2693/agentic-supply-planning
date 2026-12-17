@@ -8,6 +8,8 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    env:
+      LLM_PROVIDER: none
     steps:
       - uses: actions/checkout@v5
 
@@ -15,7 +17,7 @@ jobs:
         with:
           enable-cache: true
 
-      - run: uv sync --locked
+      - run: uv sync --locked --all-groups
 
       - name: lint
         run: uv run ruff check .
@@ -26,8 +28,8 @@ jobs:
       - name: types
         run: uv run mypy
 
-      # No model is called: the workflow tests stub the briefing model, and every
-      # order decision is deterministic, so the suite needs no API key.
+      # No model is called: LLM_PROVIDER=none, and the investigation-loop tests use a scripted
+      # stand-in model. Real-model evaluation is run separately with supply-planning-agent-eval.
       - name: tests
         run: uv run pytest -q
 
@@ -35,3 +37,21 @@ jobs:
         run: |
           uv run supply-planning --refresh
           uv run supply-planning --domain lubricants --refresh
+
+      - name: investigator scenarios, rule-based
+        run: uv run supply-planning-agent-eval
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: supply-planning:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: run one cycle in the image
+        run: docker run --rm -e LLM_PROVIDER=none supply-planning:ci

@@ -1,4 +1,4 @@
-.PHONY: run check test lint
+.PHONY: run check test lint eval agent-eval dashboard
 
 run:
 	uv run supply-planning --refresh
@@ -12,3 +12,12 @@ test:
 	uv run pytest -q
 
 check: lint test
+
+eval:
+	uv run supply-planning-eval --domain all
+
+agent-eval:
+	uv run supply-planning-agent-eval
+
+dashboard:
+	uv run --group dashboard streamlit run dashboard/app.py
