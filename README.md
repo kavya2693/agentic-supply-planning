@@ -40,7 +40,7 @@ make dashboard                                    # http://localhost:8501
 
 Each exception expands to show the tools called, in order, the structured recommendation
 and the policy result. The run below used the rule-based investigator; with a model, the
-tool sequence is chosen by the model and differs per exception.
+tool sequence is chosen by the model.
 
 ![Tool calls and recommendation for one exception](docs/images/investigation_trace.png)
 
@@ -225,7 +225,7 @@ model runs also report latency, tokens, cost and fallback rate.
 | Investigator | Scenarios passed | Notes |
 |---|---|---|
 | Rule-based playbook | 9 / 9 | Deterministic; checks the scenarios and the policy, not a model |
-| Model (`--investigator llm`) | not yet recorded | Makes paid API calls; capped by `--max-cost` |
+| `gpt-4.1-mini`, 3 runs per scenario | 15 / 27 | Right resolution in 88.9% of runs; first proposal passed policy in 66.7%; no model error reached an order without a policy refusal or a planner; $0.082 for all 27 runs |
 
 **Tests.** `make check` runs ruff, mypy and pytest. The investigation-loop tests use a
 scripted stand-in model that replays fixed tool calls; they test the loop's mechanics
@@ -290,8 +290,9 @@ dashboard/app.py    Streamlit dashboard
   forecast and are censored by past stock-outs.
 - **Simulated integrations.** The ERP and email transports only record messages; there is
   no real ERP, supplier portal or mail server.
-- **Model investigator not yet evaluated on a real model.** The suite and limits are in
-  place; results will be recorded in this README once run.
+- **Model investigator evaluated on one model and nine scenarios.** `gpt-4.1-mini` misses two
+  cases consistently (it prefers a supplier over a cheaper transfer, and proposes holds the
+  policy refuses); its stated confidence is not calibrated. See the evaluation.
 - **Single echelon plus one transfer source.** One stocking point per range and one second
   warehouse; no store-level allocation.
 - **One open order per SKU** in the stock projection, which makes the projected fill rate
@@ -299,7 +300,7 @@ dashboard/app.py    Streamlit dashboard
 - **Perishables** are modelled by a short cover limit, not batch expiry.
 - **No supplier price breaks**; alternative suppliers carry a flat premium and capacity.
 
-Next steps: record model results on the scenario suite and compare providers; feed a promo
+Next steps: compare models and prompts on the scenario suite and add harder scenarios; feed a promo
 plan into the production forecast; model multiple open orders per SKU; add partial
 deliveries and planner rejections to the policy replay.
 

@@ -230,6 +230,66 @@ What this shows:
 - Simulated stock settles at 2.0 to 2.9 weeks of demand, far below the snapshot's 49.8 and
   62.0 days DIO. The snapshot is generated with deliberate overstock; the policy itself runs lean.
 
+## Investigation agent
+
+Scenario suite, `uv run supply-planning-agent-eval --investigator llm --repeats 3`, run on
+2026-12-17 with OpenAI `gpt-4.1-mini` at temperature 0, default limits. 27 investigations
+(9 scenarios × 3) cost $0.082 in total: 146,318 input and 14,836 output tokens, median
+latency 9.8 s per investigation, no fallback to rules. The rule-based playbook passes all 9
+scenarios on the same inputs.
+
+A run passes when the resolution is the expected one, the tools that establish it were called
+before deciding, the first proposal passed policy, and the investigation finished within its
+limits.
+
+| Scenario | Expected | Model's resolution (3 runs) | First proposal passed policy | Passed |
+|---|---|---|---|---|
+| critical_stockout | transfer | alternate supplier ALT-1 ×3 | 3/3 | 0/3 |
+| insufficient_budget | alternate supplier with deferrals | alternate supplier ALT-1 ×3 | 0/3 | 0/3 |
+| supplier_delay | transfer | transfer ×3 | 3/3 | 3/3 |
+| alternative_supplier_selection | alternate supplier ALT-2 | ALT-2 ×3 | 3/3 | 3/3 |
+| inter_warehouse_transfer | transfer | transfer ×3 | 3/3 | 3/3 |
+| conflicting_signals | hold or escalate | hold ×3 | 3/3 | 3/3 |
+| excess_inventory | hold | hold ×3 | 3/3 | 3/3 |
+| demand_spike | escalate | escalate ×3 | 0/3 | 0/3 |
+| no_option_escalate | escalate | escalate ×3 | 0/3 | 0/3 |
+
+| Metric | Value |
+|---|---|
+| Runs passed | 15 / 27 |
+| Correct resolution | 88.9% |
+| Evidence gathered before deciding | 100% |
+| First proposal passed policy | 66.7% |
+| Finished within step, token and cost limits | 100% |
+| Mean tool calls per investigation | 8.1 |
+
+What the failures were, from one further run of the three scenarios with rejected first
+proposals:
+
+- **demand_spike.** The model first proposed holding the plan, with confidence 1.0, while
+  recent sales ran at about three times forecast. Policy refused a hold during a spike; the
+  model then requested a planner, which is the expected outcome.
+- **no_option_escalate.** It proposed a hold despite projected lost sales, then an order from
+  the primary supplier labelled as an alternative. Both were refused and the exception was
+  escalated after the second rejection.
+- **insufficient_budget.** It proposed the right supplier but deferred too little routine
+  spend to fund it, then dropped the deferral. In the three suite runs it reached the
+  expected resolution after a rejected first proposal; in the further run it was escalated.
+- **critical_stockout.** It chose a faster supplier where a cheaper warehouse transfer was
+  available. Policy accepted this because the order is economic and goes to a planner, so the
+  cost of the miss is a planner decision on a more expensive option, not an unapproved spend.
+
+Two observations beyond pass rates. Every model error above was a proposal that the policy
+check either refused or routed to a planner; none reached an order without approval. And the
+model's tool use is broad rather than selective: it requests most of the available evidence
+in parallel on its first turn, and its later calls differ per case (re-simulating impact,
+re-checking suppliers or budget after a rejection). The confidence it states is not
+calibrated: refused proposals were submitted at 0.8 to 1.0.
+
+Caveats: one model, one prompt, nine scenarios built from synthetic data, three repeats at
+temperature 0 (the repeats agreed in every scenario). The suite measures behaviour on cases
+with a known answer; it does not estimate how often each case occurs in practice.
+
 ## Caveats
 
 - Synthetic data. Demand is Poisson around a seasonal, trending mean with a fixed promo
