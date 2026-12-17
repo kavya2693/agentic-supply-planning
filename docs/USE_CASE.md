@@ -6,17 +6,14 @@ hand work to each other.
 
 ## The cycle in one picture
 
-```
-            ┌──────────────────────── supervisor (orchestrator) ────────────────────────┐
-            │  reads shared state, decides which agent runs next, skips steps not needed │
-            └───────┬──────────────┬───────────────────┬────────────────────┬───────────┘
-                    ▼              ▼                   ▼                    ▼
-              Demand agent   Inventory agent    Purchase-order agent   Workflow agent
-              forecast P50   stock projection   order-up-to, MOQ,      approval routing,
-              and P90 per    status per SKU     budget, priority       human pause, notices
-              SKU per week
-                    │              │                   │                    │
-                    └──────────────┴──── shared state + audit log ──────────┘
+```mermaid
+flowchart LR
+    S[Supervisor] --> D[Demand agent<br/>P50 and P90 per SKU per week]
+    S --> I[Inventory agent<br/>stock projection, status per SKU]
+    S --> P[Purchase-order agent<br/>order-up-to, MOQ, budget, priority]
+    S --> X[Investigation agent<br/>one investigation per exception]
+    S --> W[Workflow agent<br/>approval routing, planner pause, notices]
+    D & I & P & X & W --- ST[(Shared state, audit log,<br/>SQLite checkpoint)]
 ```
 
 ## How the agents communicate
@@ -30,10 +27,11 @@ that LangGraph checkpoints after every step:
 | Demand | domain, refresh flag | `metrics` (backtest WAPE, bias, P90 coverage); forecast table on disk |
 | Inventory | forecast | `health`: status, weeks of cover, stock-out week, order-up-to level per SKU |
 | Purchase order | `health` | `pos`: quantity, value, priority, within-budget flag; `budget` |
-| Workflow | `pos`, `health`, `budget` | routes, decisions, `kpis`, `notifications`, `briefing` |
+| Investigation | `health`, `pos`, `budget`, sales, supply network | `exceptions`: tool calls, recommendation, policy result, investigator, fallback; `llm_usage` |
+| Workflow | `pos`, `health`, `budget`, `exceptions` | routes, per-item `decisions`, `kpis`, `notifications`, `briefing` |
 
-Every step also appends to `audit`, so each order can be traced back to the forecast,
-the stock position and the policy that produced it.
+Every step also appends to `audit` and `trace`, so each order can be traced back to the
+forecast, the stock position, the exception investigation and the policy that produced it.
 
 This is a supervisor pattern with typed hand-offs. It was chosen over free-form agent
 conversation because the hand-offs are data, not prose: the purchase-order agent needs a
@@ -54,9 +52,16 @@ stock status per SKU, not a paragraph about stock.
    is above the SKU's limit (2 weeks for fresh lines, longer for long-lead imports).
 6. **Budget.** Critical orders are funded first, then the rest by how soon they run out,
    until the cycle budget (2.2 weeks of forecast demand at cost) is used.
-7. **Approval.** Orders up to the auto-approval limit go straight through; larger ones and
-   every expedite pause the graph for a planner; over-budget ones are deferred.
-8. **Notify.** Procurement (expedites), planner (approval queue), finance (deferrals),
+7. **Exceptions.** For the most urgent critical SKUs (up to eight per cycle), up to two demand
+   spikes and up to two excess positions, the investigation agent gathers evidence with tools and proposes a transfer
+   from the second warehouse, an order from a faster alternative supplier, holding the plan,
+   or escalation. The policy check recomputes the numbers and decides whether the proposal
+   is auto-approved, needs a planner or is escalated.
+8. **Approval.** Orders up to the auto-approval limit go straight through; larger ones, every
+   expedite and every supplier change pause the graph for a planner; over-budget ones are
+   deferred. An approved supplier resolution becomes an order of its own and may defer
+   routine orders to fund it.
+9. **Notify.** Procurement (expedites), planner (approval queue), finance (deferrals),
    sales and operations (excess to redistribute or promote).
 
 ## KPIs the cycle reports
@@ -66,18 +71,23 @@ stock status per SKU, not a paragraph about stock.
 | Forecast WAPE | Accuracy of the volume the orders are built on | 8.4% (seasonal naive 19.6%) |
 | Forecast bias | Systematic over- or under-ordering | −0.1% |
 | P90 coverage | Whether safety stock is calibrated | 91% (target 90%) |
-| Fill rate over the protection window | Share of demand served from stock | 92.8% → 96.7% with auto-approved orders → 99.1% with the queue approved |
+| Projected fill rate over the protection window | Share of P50 demand the plan would serve from stock | 92.8% → 96.7% with approved orders → 99.1% with the queue approved |
 | SKUs at stock-out risk | Where service will fail without action | 185 |
 | Touchless PO rate | Share of orders needing no human | 88% |
+| Exceptions investigated | Stock-outs and signals that need more than a normal order | 9 (3 transfers, 2 holds, 4 escalated) |
 | Days inventory outstanding | Cash tied up in stock | 49.8 days |
 | Excess stock value | Stock above each SKU's cover limit | 411,788 |
 | Budget used | Spend against the cycle cap | 27% of 742,000 |
 
-The jump from 96.7% to 99.1% is the value of the planner's queue: 26 orders (23 expedites,
+The fill rates are projections against the P50 forecast, not achieved service; the policy
+replay in [EVALUATION.md](EVALUATION.md) compares them with realised fill rates. The jump
+from 96.7% to 99.1% is the value of the planner's queue: 26 orders (23 expedites,
 3 large) that the workflow deliberately does not approve on its own.
 
 ## Adding another business
 
 The agents never see the domain. A new business is a profile in `domains.py`: product
 families, channels and pack sizes, supply sources with lead times and MOQs, and seasonal
-peaks. Retail and lubricants ship today; the same four agents run on both unchanged.
+peaks. The alternative suppliers and second-warehouse stock the investigation agent uses
+are generated per profile in `network.py`. Retail and lubricants ship today; the same agents
+run on both unchanged.

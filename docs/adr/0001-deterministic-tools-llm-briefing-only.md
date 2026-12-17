@@ -1,7 +1,8 @@
 # ADR-0001: Deterministic tools decide orders; the language model only writes the briefing
 
 ## Status
-Accepted
+Accepted. Amended by [ADR-0002](0002-investigation-agent-autonomy.md), which lets a model
+propose exception resolutions; order quantities in the regular cycle are still tool-computed.
 
 ## Context
 The workflow spends money. Every purchase order must be reproducible from the forecast
