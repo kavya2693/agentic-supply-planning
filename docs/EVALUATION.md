@@ -228,7 +228,7 @@ What this shows:
   from the next 4 weeks of demand. The simulation ends before those deferrals would show up as lost sales, so this
   cycle is a risk the run flags, not one it measures.
 - Simulated stock settles at 2.0 to 2.9 weeks of demand, far below the snapshot's 49.8 and
-  62.0 days DIO. The snapshot is generated with deliberate overstock; the policy itself runs lean.
+  62.0 days DIO. The snapshot is built with deliberate overstock; the policy itself runs lean.
 
 ## Investigation agent
 
