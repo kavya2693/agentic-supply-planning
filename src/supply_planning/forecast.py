@@ -85,7 +85,7 @@ def train_and_forecast(
     meta = skus.set_index("sku").loc[sku_ids].reset_index()
     T = Y.shape[1]
 
-    # 1) Backtest: forecast the last HORIZON weeks from an origin the model never saw past.
+    # Backtest: forecast the last HORIZON weeks from an origin the model never saw past.
     o_h = T - 1 - HORIZON
     X, y = _training_set(Y, P, meta, weeks, o_h)
     p50, p90 = _fit(X, y, 0.5), _fit(X, y, 0.9)
@@ -103,7 +103,7 @@ def train_and_forecast(
         "bias_p50": round(float((pred50 - actual).sum() / max(actual.sum(), 1e-9)), 3),
     }
 
-    # 2) Production forecast from the latest week (no promotions planned yet).
+    # Production forecast from the latest week (no promotions planned yet).
     X, y = _training_set(Y, P, meta, weeks, T - 1)
     p50, p90 = _fit(X, y, 0.5), _fit(X, y, 0.9)
     # Horizon rows need target-week columns that do not exist yet; pad with the seasonal proxy.
