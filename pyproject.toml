@@ -15,6 +15,7 @@ dependencies = [
 
 [project.scripts]
 supply-planning = "supply_planning.cli:main"
+supply-planning-eval = "supply_planning.evaluation:main"
 
 [dependency-groups]
 dev = [
