@@ -15,7 +15,6 @@ HORIZON = 12  # forecast weeks ahead
 REVIEW_WEEKS = 2  # planning cycle: POs are raised every 2 weeks
 
 # Purchase-order policy
-SERVICE_QUANTILE = 0.9  # order-up-to uses the P90 forecast
 BUDGET_WEEKS = 2.2  # cycle spend cap, in weeks of forecast demand at cost
 TARGET_COVER_WEEKS = 8  # above this, stock counts as excess (drives DIO up)
 PERISHABLE_MAX_COVER_WEEKS = 2  # fresh lines spoil, so excess starts much sooner
