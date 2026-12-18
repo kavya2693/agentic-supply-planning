@@ -32,8 +32,9 @@ letting a model choose what to investigate.
 - The resulting order is created by the workflow agent after approval, not by the
   investigator.
 - Limits: 10 model turns per exception, a token limit per investigation, a cost limit per run,
-  escalation below 0.6 confidence. When a limit is reached or the provider fails, the
-  rule-based playbook handles the exception and the fallback is recorded.
+  escalation below 0.6 confidence. Reaching the turn or token limit escalates the exception
+  to the planner. When the run's cost limit is reached or the provider fails, the rule-based
+  playbook handles the exception and the fallback is recorded.
 
 ## Alternatives rejected
 - **Let the model write orders directly.** Fails reproducibility and audit; a hallucinated
